@@ -1,0 +1,12 @@
+[package]
+name = "substrate-git2xx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "100% pure Rust, zero-external-dependency Git engine unifying bff-cli git2xx and pitlane-git2xx"
+
+[dependencies]
+substrate-error = { path = "../substrate-error" }
+substrate-unicode = { path = "../substrate-unicode" }
+substrate-regex = { path = "../substrate-regex" }
+substrate-zlib = { path = "../substrate-zlib" }

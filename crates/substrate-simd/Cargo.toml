@@ -1,0 +1,8 @@
+[package]
+name = "substrate-simd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "100% pure Rust, zero-dependency cascading runtime SIMD kernels (AVX-512BW -> AVX2 -> SSE2 -> SWAR -> Scalar)"
+
+[dependencies]

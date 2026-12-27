@@ -1,0 +1,6 @@
+[package]
+name = "substrate-unicode"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "100% pure Rust, zero-dependency Unicode 18.0 engine with cascading multi-ISA SIMD (AVX-512BW -> AVX2 -> SSE4.2 -> NEON -> Scalar)."

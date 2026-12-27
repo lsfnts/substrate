@@ -1,0 +1,10 @@
+[package]
+name = "substrate-error"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-dependency, zero-proc-macro declarative Display + Error + From macro (replaces thiserror)"
+
+[dependencies]
+
+[lints]

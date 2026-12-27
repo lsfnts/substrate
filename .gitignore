@@ -1,0 +1,9 @@
+# Cargo build output
+target/
+
+# Editor and OS files
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

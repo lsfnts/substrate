@@ -1,0 +1,9 @@
+[package]
+name = "substrate-regex"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "100% pure Rust, zero-external-dependency Beyond-SOTA Unicode 18.0 hybrid regex engine (ReDoS-immune PikeVM + Memoized Backtracking VM, SIMD prefiltering, fuzzy Levenshtein PikeVM, MultiRegex/lexer)."
+
+[dependencies]
+substrate-unicode = { path = "../substrate-unicode" }

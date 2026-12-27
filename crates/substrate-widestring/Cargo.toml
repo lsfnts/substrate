@@ -1,0 +1,12 @@
+[package]
+name = "substrate-widestring"
+version = "0.1.0"
+edition = "2024"
+description = "Zero-dependency, beyond-SOTA pure-Rust wide string crate with cascading multi-ISA SIMD (AVX-512BW -> AVX2 -> SSE4.2 -> NEON -> SWAR Scalar)"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = ["std"]
+std = []
+
+[dependencies]

@@ -1,0 +1,18 @@
+[package]
+name = "substrate-serde"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-dependency serialization/deserialization framework optimized with substrate-simd (replaces serde)"
+
+[features]
+default = ["derive"]
+derive = ["dep:substrate-serde-derive"]
+compat-serde = ["dep:serde"]
+
+[dependencies]
+substrate-simd = { path = "../substrate-simd" }
+substrate-serde-derive = { path = "../substrate-serde-derive", optional = true }
+serde = { version = "1", optional = true }
+
+[lints]

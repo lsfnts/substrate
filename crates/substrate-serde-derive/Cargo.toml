@@ -1,0 +1,13 @@
+[package]
+name = "substrate-serde-derive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-dependency pure proc_macro derive for substrate-serde (no syn, no quote, no proc-macro2)"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+
+[lints]

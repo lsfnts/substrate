@@ -1,0 +1,16 @@
+[package]
+name = "substrate-toml"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "100% pure Rust, zero-dependency TOML 1.0 parser and pretty serializer powered by substrate-serde and substrate-simd"
+
+[features]
+default = []
+compat-serde = ["substrate-serde/compat-serde"]
+
+[dependencies]
+substrate-simd = { path = "../substrate-simd" }
+substrate-serde = { path = "../substrate-serde" }
+
+[lints]

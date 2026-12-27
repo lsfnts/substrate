@@ -1,0 +1,16 @@
+[package]
+name = "substrate-clap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-dependency SIMD-accelerated CLI parser and derive framework powered by substrate-simd (replaces clap)"
+
+[features]
+default = ["derive"]
+derive = ["dep:substrate-clap-derive"]
+
+[dependencies]
+substrate-simd = { path = "../substrate-simd" }
+substrate-clap-derive = { path = "../substrate-clap-derive", optional = true }
+
+[lints]
