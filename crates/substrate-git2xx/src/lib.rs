@@ -135,6 +135,52 @@ mod tests {
     }
 
     #[test]
+    fn packed_objects_read_the_same_ranged_and_whole() {
+        let tmp = std::env::temp_dir().join(format!("git2xx-pack-reads-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let run = |args: &[&str], input: &str| {
+            let mut child = Command::new("git")
+                .current_dir(&tmp)
+                .args(args)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("git CLI must be installed");
+            std::io::Write::write_all(&mut child.stdin.take().unwrap(), input.as_bytes()).unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success(), "git {args:?} failed");
+            String::from_utf8(out.stdout).unwrap()
+        };
+
+        // A growing file gives delta chains; 120 commits give more objects than are read ranged.
+        run(&["init", "-q"], "");
+        let (mut text, mut history) = (String::new(), String::new());
+        for i in 0..120 {
+            text.push_str(&format!("line {i}: {}\n", "lorem ipsum dolor sit amet ".repeat(4)));
+            history.push_str(&format!(
+                "commit refs/heads/main\ncommitter Tester <test@example.com> {i} +0000\ndata 4\ngrow\n\
+                 M 100644 inline grow.txt\ndata {}\n{text}\n",
+                text.len()
+            ));
+        }
+        run(&["fast-import", "--quiet"], &history);
+        run(&["repack", "-adfq"], "");
+        let listed = run(&["rev-list", "--objects", "--all"], "");
+        let oids: Vec<Oid> =
+            listed.lines().map(|l| Oid::from_hex(&l[..40]).unwrap()).collect();
+        assert!(oids.len() > 300);
+
+        let repo = Repository::discover(&tmp).unwrap();
+        for &oid in &oids {
+            let obj = repo.odb().read(oid).unwrap();
+            assert_eq!(simd::sha1_git_object(obj.kind.as_str(), &obj.data), oid);
+        }
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn fuzz_regressions_index_v4_and_delta_hardening() {
         // 1. Delta varint shift overflow (12 continuation bytes) must return Err, never panic.
         assert!(odb::apply_git_delta(b"abc", &[0x80; 12]).is_err());

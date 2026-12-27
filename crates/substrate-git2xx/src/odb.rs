@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::error::{GitError, Result};
@@ -11,6 +13,10 @@ use crate::oid::Oid;
 use crate::simd;
 use crate::zlib;
 
+/// Pack entries a handle reads one by one before it loads packs whole: a lookup or two never pays
+/// for a large pack, while history walks still read from memory.
+const RANGED_READS: usize = 256;
+
 /// Git Object Database rooted at `<git_dir>/objects`.
 #[derive(Debug, Clone)]
 pub struct Odb {
@@ -18,6 +24,7 @@ pub struct Odb {
     /// Contents of the `.idx` and `.pack` files read so far. Git names packs by their content and
     /// never rewrites one, so an entry cannot go stale.
     pack_files: Arc<Mutex<HashMap<PathBuf, Arc<Vec<u8>>>>>,
+    ranged_reads: Arc<AtomicUsize>,
 }
 
 impl Odb {
@@ -25,14 +32,17 @@ impl Odb {
         Self {
             objects_dir: git_dir.join("objects"),
             pack_files: Arc::default(),
+            ranged_reads: Arc::default(),
         }
     }
 
+    fn cached(&self, path: &Path) -> Option<Arc<Vec<u8>>> {
+        self.pack_files.lock().ok()?.get(path).map(Arc::clone)
+    }
+
     fn pack_file(&self, path: &Path) -> std::io::Result<Arc<Vec<u8>>> {
-        if let Ok(files) = self.pack_files.lock()
-            && let Some(bytes) = files.get(path)
-        {
-            return Ok(Arc::clone(bytes));
+        if let Some(bytes) = self.cached(path) {
+            return Ok(bytes);
         }
         let bytes = Arc::new(fs::read(path)?);
         if let Ok(mut files) = self.pack_files.lock() {
@@ -186,8 +196,7 @@ impl Odb {
             };
             if let Some(offset) = pack_idx_lookup(&idx_bytes, oid)? {
                 let pack_path = idx_path.with_extension("pack");
-                let pack_bytes = self.pack_file(&pack_path)?;
-                let (kind, data) = self.read_pack_entry_at(&pack_bytes, offset, 0)?;
+                let (kind, data) = self.read_pack_entry_at(&pack_path, &idx_bytes, offset, 0)?;
                 return Ok(Some(GitObject { kind, oid, data }));
             }
         }
@@ -196,17 +205,31 @@ impl Odb {
 
     fn read_pack_entry_at(
         &self,
-        pack: &[u8],
+        pack_path: &Path,
+        idx: &[u8],
         offset: u64,
         depth: usize,
     ) -> Result<(ObjectKind, Vec<u8>)> {
         if depth > 64 {
             return Err(GitError::InvalidPack("delta chain depth exceeded 64".into()));
         }
-        let mut pos = offset as usize;
-        if pos >= pack.len() {
-            return Err(GitError::InvalidPack("pack entry offset out of bounds".into()));
+        let out_of_bounds = || GitError::InvalidPack("pack entry offset out of bounds".into());
+        // `pack` starts at this entry: a slice of the loaded file, or just the entry read from disk.
+        let whole;
+        let ranged;
+        let pack: &[u8] = if self.cached(pack_path).is_some()
+            || self.ranged_reads.fetch_add(1, Ordering::Relaxed) >= RANGED_READS
+        {
+            whole = self.pack_file(pack_path)?;
+            whole.get(offset as usize..).ok_or_else(out_of_bounds)?
+        } else {
+            ranged = read_entry(pack_path, offset, next_entry_offset(idx, offset))?;
+            &ranged
+        };
+        if pack.is_empty() {
+            return Err(out_of_bounds());
         }
+        let mut pos = 0;
 
         // Variable-length type + size header.
         let mut b = pack[pos];
@@ -232,7 +255,9 @@ impl Odb {
             }
             6 => {
                 // OBJ_OFS_DELTA
-                let mut c = pack[pos];
+                let mut c = *pack
+                    .get(pos)
+                    .ok_or_else(|| GitError::InvalidPack("truncated OFS_DELTA offset".into()))?;
                 pos += 1;
                 let mut neg_off = (c & 0x7F) as u64;
                 while (c & 0x80) != 0 {
@@ -247,7 +272,8 @@ impl Odb {
                     .checked_sub(neg_off)
                     .ok_or_else(|| GitError::InvalidPack("OFS_DELTA negative offset underflow".into()))?;
                 let (delta, _) = zlib::inflate_zlib_with_consumed(&pack[pos..])?;
-                let (base_kind, base_data) = self.read_pack_entry_at(pack, base_offset, depth + 1)?;
+                let (base_kind, base_data) =
+                    self.read_pack_entry_at(pack_path, idx, base_offset, depth + 1)?;
                 let reconstructed = apply_git_delta(&base_data, &delta)?;
                 Ok((base_kind, reconstructed))
             }
@@ -266,6 +292,34 @@ impl Odb {
             other => Err(GitError::InvalidPack(format!("invalid pack object type {other}"))),
         }
     }
+}
+
+/// Where the entry after `offset` starts, from a pack index v2 that `pack_idx_lookup` accepted.
+/// `None` for the last entry.
+fn next_entry_offset(idx: &[u8], offset: u64) -> Option<u64> {
+    let total = read_be_u32(idx, 8 + 255 * 4) as usize;
+    let offs32_base = 8 + 256 * 4 + total * 24;
+    let offs64_base = offs32_base + total * 4;
+    (0..total)
+        .filter_map(|i| {
+            let raw = read_be_u32(idx, offs32_base + i * 4);
+            if raw & 0x8000_0000 == 0 {
+                return Some(u64::from(raw));
+            }
+            let p = offs64_base + (raw & 0x7FFF_FFFF) as usize * 8;
+            idx.get(p..p + 8).map(|b| u64::from_be_bytes(b.try_into().unwrap()))
+        })
+        .filter(|&other| other > offset)
+        .min()
+}
+
+/// Reads one pack entry: from `offset` to `end`, or to the end of the file.
+fn read_entry(pack_path: &Path, offset: u64, end: Option<u64>) -> std::io::Result<Vec<u8>> {
+    let mut file = fs::File::open(pack_path)?;
+    file.seek(SeekFrom::Start(offset))?;
+    let mut bytes = Vec::new();
+    file.take(end.map_or(u64::MAX, |end| end - offset)).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// Looks up `oid` in a Git pack index v2 (`\xfftOc` + version 2) using fanout + binary search.
